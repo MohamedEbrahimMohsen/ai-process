@@ -246,6 +246,12 @@ dotnet_naming_style.begins_with_i.required_suffix =
 dotnet_naming_style.begins_with_i.word_separator = 
 dotnet_naming_style.begins_with_i.capitalization = pascal_case
 
+# CA1716 guards against namespace segments that are keywords in another .NET
+# language. `Shared` is a Visual Basic keyword, and every area folder in this
+# solution carries a `Shared` sub-namespace by convention. Nothing here is
+# consumed from Visual Basic, so the rule costs structure and buys nothing.
+dotnet_diagnostic.CA1716.severity = none
+
 [*.{cs,vb}]
 dotnet_style_coalesce_expression = true:suggestion
 dotnet_style_null_propagation = true:suggestion
@@ -282,3 +288,16 @@ dotnet_style_qualification_for_field = false:silent
 dotnet_style_qualification_for_property = false:silent
 dotnet_style_qualification_for_method = false:silent
 dotnet_style_qualification_for_event = false:silent
+# The testing convention (conventions/dotnet-testing.md §2) mandates
+# Method_ShouldOutcome_WhenCondition names. The underscores carry the meaning,
+# so CA1707 is off for the test project and stays on everywhere else.
+[E3A.Tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+
+# EF Core writes these files and they are never hand-edited. The repo's first
+# migration is named `initial` (all lower case), which trips CS8981, and the
+# generated identity seed arrays trip CA1861.
+[E3A.Infrastructure/Data/Migrations/**.cs]
+generated_code = true
+dotnet_diagnostic.CS8981.severity = none
+dotnet_diagnostic.CA1861.severity = none

@@ -71,7 +71,7 @@ builder.Services.AddCoreOtp(builder.Configuration);
 builder.Services.AddCoreNotifications(builder.Configuration);
 builder.Services.AddCoreEntityFrameworkCore<User, Role, Guid, AppDbContext>();
 builder.Services.AddCoreUtilities();
-builder.Services.AddApplication();
+builder.Services.AddApplication(builder.Configuration);
 builder.Services.AddInfrastructure();
 #endregion
 

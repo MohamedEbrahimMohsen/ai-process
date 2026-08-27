@@ -31,13 +31,13 @@ docs/           architecture.md, plugin-spec.md, security-scan.md
 ## Data model (SQL, EF Core)
 
 - `users`: Id, GitHubId (unique), GitHubLogin, DisplayName, AvatarUrl, IsBlocked
-- `engineers` / `teams` (separate tables, same shape): Id, OwnerUserId, Slug (unique `{githublogin}-{name}`), DisplayName, Description, Tags(json), Status(Draft|Published|Removed), DraftManifestJson, LatestVersionId, LikeCount, DislikeCount
+- `engineers` / `teams` (separate tables, same shape): Id, OwnerUserId, Slug (unique, kebab-case of DisplayName; the `{githublogin}` segment lives in the plugin name `e3a-{githublogin}-{item-slug}`, not in the row), DisplayName, Description, Tags(json), Status(Draft|Published|Removed), DraftManifestJson, LatestVersionId, InstallCount
 - `team_members`: (TeamId, EngineerId) PK, PinnedVersionId, SortOrder
 - `versions`: Id, ItemType, ItemId, VersionNumber, SemVer, FrozenManifestJson, ZipBlobPath, ZipSha256, SizeBytes, Status(Queued|Building|Published|Rejected|Failed), ScanReportJson; unique (ItemType, ItemId, VersionNumber)
 - `likes`: (UserId, ItemType, ItemId) PK, Value ±1
 - `reports`: Id, ItemType, ItemId, ReporterUserId?, Reason, Details, Status
 
-Limits enforced in handlers: ≤50 published engineers, ≤10 teams/user, ≤50 versions/item. Drafts reference assets in private blob `drafts/{userId}/{itemId}/...`; Publish freezes into `FrozenManifestJson`.
+Limits enforced in handlers: ≤50 engineers per creator (any status, non-deleted), ≤10 teams/user, ≤50 versions/item. Drafts reference assets in private blob `drafts/{userId}/{itemId}/...`; Publish freezes into `FrozenManifestJson`.
 
 ## Plugin build spec
 

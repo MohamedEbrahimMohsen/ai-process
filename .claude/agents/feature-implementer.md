@@ -1,7 +1,7 @@
 ---
 name: feature-implementer
 description: Stage 2 of the .NET feature pipeline. Implements an approved plan file — production code plus xUnit/NSubstitute/FluentAssertions tests — in Mohamed's DDD/CQRS style. Also handles CHANGES_REQUESTED rework. Use only when a plan file already exists.
-model: sonnet
+model: opus
 tools: Read, Write, Edit, Grep, Glob, Bash
 ---
 
