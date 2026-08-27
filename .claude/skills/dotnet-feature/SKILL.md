@@ -1,55 +1,55 @@
 ---
 name: dotnet-feature
-description: "AI guide for building features in Mohamed's exact DDD/CQRS style using ArabDT.Extensions.Core + ArabDT.Extensions.DDD, MediatR 13, FluentValidation 12, EF Core 10, .NET 10. Use this skill whenever the user asks to add a feature, create a command/query/handler/entity/repository, scaffold a use case, wire up CQRS, or build anything in a project using ArabDT.Extensions. Also trigger when the user says \"create handler\", \"add entity\", \"new command\", \"new query\", \"add repository\", \"scaffold feature\", \"DDD pattern\", or shares a domain model and asks how to implement it."
+description: "The engineering handbook for implementing ANY backend work in the E3A solution (.NET 10 · ASP.NET Core API · MediatR 14 · FluentValidation 12 · EF Core 10 · vendored core-libraries Core.*) in Mohamed's DDD/CQRS style. Use whenever the user asks to implement, add, create, or scaffold anything in the E3A API: a feature, command, query, handler, validator, entity, repository, controller, endpoint, migration, or error code. Trigger on: new command, new query, add handler, add entity, wire endpoint, add error code. The feature pipeline agents (feature-planner/implementer/reviewer) follow this skill. All cross-cutting types come from the vendored api/core-libraries (Core.DDD, Core.CQRS, Core.EntityFrameworkCore, Core.Errors, Core.Validation, etc.) — no external extensions packages."
 ---
- 
-Target stack: .NET 10 · EF Core 10 · MediatR 13 · FluentValidation 12 · ArabDT.Extensions.Core/DDD
- 
+
+# E3A Feature Implementation Handbook
+
+Target stack: **.NET 10 · EF Core 10 (Azure SQL) · MediatR 14 · FluentValidation 12 · vendored `api/core-libraries` (`Core.*`)**
+
+Companion documents: `docs/constitution.md` (wins on conflict) · `conventions/dotnet-testing.md` · `.claude/rules/docs-sync.md` · `.process/todo-api/` (worked pipeline example).
+
+**Core-first, always.** Before writing any helper, middleware, validator extension, client, or base type — check `api/core-libraries/`. Re-implementing an existing `Core.*` capability is a defect, not a style choice. **Mirror, don't modernize** — when in doubt, open a neighboring slice; consistency beats cleverness.
+
 ---
- 
+
 ## 1. Non-Negotiable Style Rules
- 
+
 Apply everywhere, every file, no exceptions.
- 
+
 ### Namespaces — always file-scoped
 ```csharp
 // ✅
-namespace BoardManagement.Tenant.Domain.Entities;
+namespace E3A.Domain.Tenants;
 // ❌
-namespace BoardManagement.Tenant.Domain.Entities { }
+namespace E3A.Domain.Tenants { }
 ```
- 
+
 ### Types
 - Commands and queries: `sealed record` — classes PROHIBITED
 - Validators: `sealed class` — separate file from command, same folder
 - Handlers: `sealed class`
 - Value objects: `sealed record` (simple) or class with behavior
 - Result types: `sealed record` (simple) or `sealed class` (rich)
+
 ### Class Definition Style
-Opening brace inline. Wrap params only when > ~120 chars.
+One line, however long — never wrap parameters (constitution §1.1).
 ```csharp
-// short
-public sealed class CreateTenantHandler(ITenantRepository repo) : IRequestHandler<CreateTenantCommand, TenantResult>
- 
-// long — wrap params, brace on same line as last param
-public sealed class CreateTenantHandler(
-    ITenantRepository tenantRepository,
-    ICurrentUserService currentUserService,
-    ILocalizer localizer) : IRequestHandler<CreateTenantCommand, TenantResult>
+public sealed class CreateTenantHandler(ITenantRepository tenantRepository, ICurrentUserService currentUserService, ILocalizer localizer) : IRequestHandler<CreateTenantCommand, TenantResult>
 ```
- 
+
 ### No Comments
 Zero comments unless the WHY is a hidden invariant. Never explain what code does.
- 
+
 ### No Long Files
 ~80–100 lines max. Extract to extensions, generators, or helpers. One responsibility per file.
- 
+
 ### Properties / Computed Members — inline
 ```csharp
 public bool IsExpired => ExpiresAt < DateTimeOffset.UtcNow;
 public decimal AmountDue => Amount + ServiceFees;
 ```
- 
+
 ### LINQ / Fluent Chains — new line per operator
 ```csharp
 return subscriptions
@@ -57,7 +57,7 @@ return subscriptions
     .Select(TenantResultGenerator.Generate)
     .ToList();
 ```
- 
+
 ### Switch Expressions — always expression form
 ```csharp
 return status switch
@@ -67,17 +67,17 @@ return status switch
     _ => "Unknown",
 };
 ```
- 
+
 ### Collections — use `[]`
 ```csharp
 public List<TenantSubscription> Subscriptions { get; init; } = [];
 ```
- 
-### ConfigureAwait — always on every await
+
+### ConfigureAwait — always on every await outside controllers
 ```csharp
-var tenant = await tenantRepository.GetByIdAsync(id, ct).ConfigureAwait(false);
+var tenant = await tenantRepository.GetByIdAsync(id, cancellationToken).ConfigureAwait(false);
 ```
- 
+
 ### DateTime — ALWAYS DateTimeOffset, NEVER DateTime
 ```csharp
 // ✅
@@ -85,15 +85,21 @@ public DateTimeOffset CreatedAt { get; init; }
 // ❌
 public DateTime CreatedAt { get; init; }
 ```
- 
+
+### Names — no abbreviations (constitution §3)
+`SemanticVersion` not `SemVer`, `request` not `req`, `cancellationToken` full name, threaded to every downstream async call.
+
+### No magic values (constitution §0.3)
+Tunables → `[Topic]Options` + `SectionName` const bound from configuration; invariants → named constants with a WHY comment.
+
 ---
- 
+
 ## 2. Naming Reference
- 
+
 | Thing | Convention | Example |
 |-------|-----------|---------|
 | File | PascalCase | `CreateTenantHandler.cs` |
-| Namespace | file-scoped, mirrors folder | `namespace BoardManagement.Tenant.Application.Commands.CreateTenant;` |
+| Namespace | file-scoped, mirrors folder | `namespace E3A.Application.Tenants.CreateTenant;` |
 | Command | `[Verb][Noun]Command` sealed record | `CreateTenantCommand` |
 | Query | `[Verb][Noun]Query` sealed record | `GetTenantsQuery` |
 | Handler | `[Verb][Noun]Handler` sealed class | `CreateTenantHandler` |
@@ -115,75 +121,61 @@ public DateTime CreatedAt { get; init; }
 | Private ctor | `private Entity(Guid id, Guid? createdBy)` | `private Tenant(Guid id, Guid? createdBy)` |
 | Factory method | `static [Entity] Create(...)` | `Tenant.Create(...)` |
 | Domain method | verb, mutates state, sets UpdationDate | `tenant.Suspend()`, `tenant.Update(name)` |
- 
+
 **PROHIBITED names**: `DTO`, `Response` (for CQRS outputs), `Model` (for results), `Service` (for use-case logic).
- 
+
 ---
- 
+
 ## 3. Project & Folder Structure
- 
+
 ```
-BoardManagement/
-├── BoardManagement.Modules.Tenant/
-│   ├── Domain/
-│   │   ├── Entities/           Tenant.cs, TenantSubscription.cs …
-│   │   ├── ValueObjects/       TenantAddress.cs …
-│   │   ├── Enums/              TenantEnums.cs (enum + extensions same file)
-│   │   ├── Extensions/         TenantSubscriptionExtensions.cs
-│   │   ├── Repositories/       ITenantRepository.cs, ITenantSubscriptionRepository.cs
-│   │   └── Exceptions/         (domain BusinessRuleViolationException only)
-│   │
-│   ├── Application/
-│   │   ├── Commands/
-│   │   │   └── CreateTenant/
-│   │   │       ├── CreateTenantCommand.cs
-│   │   │       ├── CreateTenantValidator.cs
-│   │   │       └── CreateTenantHandler.cs
-│   │   ├── Queries/
-│   │   │   └── GetTenants/
-│   │   │       ├── GetTenantsQuery.cs
-│   │   │       └── GetTenantsHandler.cs
-│   │   ├── Shared/
-│   │   │   ├── Results/        TenantResult.cs, TenantResultGenerator.cs
-│   │   │   └── Context/        IAppDbContext.cs
-│   │   ├── Exceptions/
-│   │   │   └── ErrorCodes.cs
-│   │   └── DependencyInjection.cs
-│   │
-│   └── Infrastructure/
-│       ├── Data/
-│       │   └── Context/        AppDbContext.cs  ← SHARED; all modules add DbSets here
-│       ├── Repositories/       TenantRepository.cs, TenantSubscriptionRepository.cs
-│       └── DependencyInjection.cs
-│
-└── BoardManagement.API/        ← ALL controllers live here only
-    ├── Controllers/            TenantsController.cs
-    ├── Resources/              Messages.ar.resx, Messages.en.resx
-    └── Program.cs
+api/
+├── core-libraries/             Core.DDD · Core.CQRS · Core.EntityFrameworkCore · Core.Errors
+│                               Core.Exceptions · Core.Validation · Core.Identity · Core.Localization
+│                               Core.Auditing · Core.Azure · Core.Queues · Core.Logging · Core.Cache
+│                               Core.Notifications · Core.OTP · Core.Utilities
+├── E3A.Domain/
+│   ├── Identity/               User.cs, Role.cs, RoleNames.cs (template)
+│   └── {Area}/                 Entity + ValueObjects + Enums (+ext same file) + Extensions
+│                               + I{Entity}Repository — aggregate folder holds all of it
+├── E3A.Application/
+│   ├── {Area}/{UseCase}/       Command|Query + Validator + Handler (folder-per-use-case)
+│   ├── {Area}/Shared/          shared Results + ResultGenerators for the area
+│   ├── Exceptions/             ErrorCodes.cs
+│   └── DependencyInjection.cs
+├── E3A.Infrastructure/
+│   ├── Data/Context/           AppDbContext.cs  ← ONE shared context; all areas add DbSets here
+│   ├── {Area}/                 TenantRepository.cs …
+│   └── DependencyInjection.cs
+├── E3A.Api/                    ← ALL controllers live here only
+│   ├── Controllers/{Area}/     TenantsController.cs (+ Requests.cs when HTTP shape differs)
+│   ├── Resources/              Messages.ar.resx, Messages.en.resx
+│   └── Program.cs
+└── E3A.Tests/                  xUnit + NSubstitute + FluentAssertions
 ```
- 
-**No test projects generated. Ever.**
- 
+
+**Tests are REQUIRED** per `conventions/dotnet-testing.md` — entity branches, every handler branch, every validator rule (repository implementations and controllers are out of scope). This supersedes any older no-tests rule.
+
 ---
- 
+
 ## 4. Domain Layer
- 
-### 4.1 Entity Base Classes (from ArabDT.Extensions.DDD)
- 
+
+### 4.1 Entity Base Classes (from Core.DDD)
+
 | Class | Inherits | Adds |
 |-------|----------|------|
 | `Entity(Guid id)` | — | `Id`, `IsDeleted`, `SoftDelete()`, domain events |
 | `AuditEntity(Guid id, Guid? createdBy)` | `Entity` | `CreatedBy`, `CreationDate`, `UpdatedBy`, `UpdationDate` |
 | `AggregateRoot(Guid id, Guid? createdBy)` | `AuditEntity` | aggregate boundary marker |
- 
+
 Use `AggregateRoot` for top-level aggregates. `AuditEntity` for child entities needing audit. `Entity` for simple children.
 All entities implement `ISoftDeletable` — call `.SoftDelete()`, never set `IsDeleted` directly.
- 
+
 ### 4.2 Aggregate Root
- 
+
 ```csharp
-namespace BoardManagement.Tenant.Domain.Entities;
- 
+namespace E3A.Domain.Tenants;
+
 public class Tenant : AggregateRoot
 {
     public LocalizedText Name { get; private set; } = default!;
@@ -191,51 +183,50 @@ public class Tenant : AggregateRoot
     public TenantStatus Status { get; private set; }
     public Guid OwnerUserId { get; private set; }
     public List<TenantSubscription> Subscriptions { get; private set; } = [];
- 
+
     private Tenant(Guid id, Guid createdBy) : base(id, createdBy) { }
- 
+
     public static Tenant Create(LocalizedText name, string slug, Guid ownerUserId, Guid createdBy)
-        => new(Guid.NewGuid(), createdBy)
+    {
+        return new Tenant(Guid.NewGuid(), createdBy)
         {
             Name = name,
             Slug = slug,
             OwnerUserId = ownerUserId,
             Status = TenantStatus.Active,
         };
- 
+    }
+
     public void Update(LocalizedText name, string slug)
     {
         Name = name;
         Slug = slug;
         UpdationDate = DateTimeOffset.UtcNow;
     }
- 
+
     public void Suspend()
     {
         if (Status == TenantStatus.Suspended)
+        {
             throw new BusinessRuleViolationException(ErrorCodes.TenantAlreadySuspended);
+        }
         Status = TenantStatus.Suspended;
-        UpdationDate = DateTimeOffset.UtcNow;
-    }
- 
-    public void Activate()
-    {
-        Status = TenantStatus.Active;
         UpdationDate = DateTimeOffset.UtcNow;
     }
 }
 ```
- 
+
 Rules:
 - Private constructor. `static Create(...)` is the only way to construct from application code.
 - All state changes through named domain methods. Direct property mutation from handlers is PROHIBITED.
 - Methods that mutate state MUST set `UpdationDate = DateTimeOffset.UtcNow`.
-- `DateTimeOffset` everywhere — `DateTime` is PROHIBITED.
+- Guard THEN mutate THEN stamp. Braces on every `if`.
+
 ### 4.3 Child Entity
- 
+
 ```csharp
-namespace BoardManagement.Tenant.Domain.Entities;
- 
+namespace E3A.Domain.Tenants;
+
 public class TenantSubscription : AuditEntity
 {
     public Guid TenantId { get; private set; }
@@ -243,12 +234,12 @@ public class TenantSubscription : AuditEntity
     public DateTimeOffset StartsAt { get; private set; }
     public DateTimeOffset ExpiresAt { get; private set; }
     public SubscriptionStatus Status { get; private set; }
- 
+
     private TenantSubscription(Guid id, Guid createdBy) : base(id, createdBy) { }
- 
-    public static TenantSubscription Create(
-        Guid tenantId, Guid tierId, DateTimeOffset startsAt, DateTimeOffset expiresAt, Guid createdBy)
-        => new(Guid.NewGuid(), createdBy)
+
+    public static TenantSubscription Create(Guid tenantId, Guid tierId, DateTimeOffset startsAt, DateTimeOffset expiresAt, Guid createdBy)
+    {
+        return new TenantSubscription(Guid.NewGuid(), createdBy)
         {
             TenantId = tenantId,
             SubscriptionTierId = tierId,
@@ -256,347 +247,266 @@ public class TenantSubscription : AuditEntity
             ExpiresAt = expiresAt,
             Status = SubscriptionStatus.Active,
         };
- 
+    }
+
     public bool IsExpired() => ExpiresAt < DateTimeOffset.UtcNow;
 }
 ```
- 
+
 ### 4.4 Value Objects
- 
+
 ```csharp
-// Domain/ValueObjects/TenantValueObjects.cs
-namespace BoardManagement.Tenant.Domain.ValueObjects;
- 
+namespace E3A.Domain.Tenants;
+
 public sealed record TenantAddress(string Country, string City);
 public sealed record TenantContact(string Email, string? Phone)
 {
     public bool HasPhone => !string.IsNullOrWhiteSpace(Phone);
 }
 ```
- 
-### 4.5 LocalizedText (from ArabDT.Extensions.DDD)
- 
-Every bilingual field MUST use `LocalizedText`. Plain `string` for bilingual fields is PROHIBITED.
- 
+
+### 4.5 LocalizedText (from Core.DDD)
+
+Every genuinely bilingual field MUST use `LocalizedText`. Plain `string` for bilingual fields is PROHIBITED. (e3a is currently EN-only — plain `string` is correct until a field is genuinely bilingual.)
+
 ```csharp
-// Entity property
 public LocalizedText Name { get; private set; } = default!;
- 
-// Construct — both required; throws if either is empty
+
 var name = new LocalizedText(arabic: "مجلس الإدارة", english: "Board of Directors");
- 
-// EF mapping — ALWAYS use ConfigureLocalized, never inline OwnsOne
+
+// EF mapping — ALWAYS ConfigureLocalized, never inline OwnsOne
 builder.ConfigureLocalized(x => x.Name);
-builder.ConfigureLocalized(x => x.Description);
- 
+
 // Client-facing result — active language only
-Name = entity.Name.Localized()   // resolves from Accept-Language header
- 
+Name = entity.Name.Localized()
+
 // Admin-facing result — expose both
 NameArabic = entity.Name.Arabic,
 NameEnglish = entity.Name.English,
 ```
- 
+
 Never call `.Localized()` in an admin result. Never return raw `LocalizedText` in a client result.
- 
+
 ### 4.6 Enums + Extensions (same file)
- 
+
 ```csharp
-// Domain/Enums/TenantEnums.cs
-namespace BoardManagement.Tenant.Domain.Enums;
- 
+namespace E3A.Domain.Tenants;
+
 public enum TenantStatus { Active, Suspended, Terminated }
-public enum SubscriptionStatus { Active, Expired, Cancelled }
- 
+
 public static class TenantStatusExtensions
 {
     public static bool IsOperational(this TenantStatus status)
-        => status is TenantStatus.Active;
- 
+    {
+        return status is TenantStatus.Active;
+    }
+
     public static string ToDisplayString(this TenantStatus status)
-        => status switch
+    {
+        return status switch
         {
             TenantStatus.Active => "Active",
             TenantStatus.Suspended => "Suspended",
             TenantStatus.Terminated => "Terminated",
             _ => "Unknown",
         };
+    }
 }
 ```
- 
+
 ### 4.7 Domain Extensions (complex calculations only)
- 
+
 ```csharp
-// Domain/Extensions/TenantSubscriptionExtensions.cs
-namespace BoardManagement.Tenant.Domain.Extensions;
- 
+namespace E3A.Domain.Tenants;
+
 public static class TenantSubscriptionExtensions
 {
-    public static int DaysRemaining(this TenantSubscription sub)
-        => Math.Max(0, (int)(sub.ExpiresAt - DateTimeOffset.UtcNow).TotalDays);
- 
-    public static bool IsAboutToExpire(this TenantSubscription sub, int thresholdDays = 7)
-        => !sub.IsExpired() && sub.DaysRemaining() <= thresholdDays;
+    public static int DaysRemaining(this TenantSubscription subscription)
+    {
+        return Math.Max(0, (int)(subscription.ExpiresAt - DateTimeOffset.UtcNow).TotalDays);
+    }
+
+    public static bool IsAboutToExpire(this TenantSubscription subscription, int thresholdDays)
+    {
+        return !subscription.IsExpired() && subscription.DaysRemaining() <= thresholdDays;
+    }
 }
 ```
- 
+
 ### 4.8 Domain Exception — domain layer only
- 
+
 ```csharp
 // throw inside entity/domain methods only; never from handlers
 throw new BusinessRuleViolationException(ErrorCodes.TenantAlreadySuspended);
 ```
- 
+
 ### 4.9 Repository Interface
- 
+
 ```csharp
-// Domain/Repositories/ITenantRepository.cs
-namespace BoardManagement.Tenant.Domain.Repositories;
- 
+namespace E3A.Domain.Tenants;
+
 // Simple — generic base covers everything
 public interface ITenantRepository : IRepository<Tenant> { }
- 
+
 // With custom queries — only add what base cannot express
 public interface ITenantSubscriptionRepository : IRepository<TenantSubscription>
 {
-    Task<List<TenantSubscription>> GetExpiredAsync(CancellationToken ct);
-    Task<TenantSubscription?> GetActiveByTenantAsync(Guid tenantId, CancellationToken ct);
+    Task<List<TenantSubscription>> GetExpiredAsync(CancellationToken cancellationToken);
 }
 ```
- 
-`IRepository<T>` provides: `GetAllAsync`, `GetByIdAsync`, `AddAsync`, `AddRangeAsync`,
-`Update`, `UpdateRange`, `Delete`, `DeleteRange`, `FindAsync`, `FirstOrDefaultAsync`,
-`FindPaginatedAsync`, `CountAsync`, `SaveChangesAsync`.
+
+`IRepository<T>` (Core.DDD) provides: `GetAllAsync`, `GetByIdAsync`, `AddAsync`, `AddRangeAsync`, `Update`, `UpdateRange`, `Delete`, `DeleteRange`, `FindAsync`, `FirstOrDefaultAsync`, `FindPaginatedAsync`, `CountAsync`, `SaveChangesAsync`.
 Only add custom methods when base methods genuinely cannot express the query.
- 
+
 ---
- 
+
 ## 5. Application Layer
- 
+
 ### 5.1 ErrorCodes — Flat Static Class
- 
-Single flat class. No nesting. Group with comment separators only.
- 
+
+Single flat class in `E3A.Application/Exceptions/ErrorCodes.cs`. No nesting. Group with comment separators only.
+
 ```csharp
-// Application/Exceptions/ErrorCodes.cs
-namespace BoardManagement.Tenant.Application.Exceptions;
- 
+namespace E3A.Application.Exceptions;
+
 public static class ErrorCodes
 {
     // TENANTS
     public const string TenantNotFound = "TENANT_NOT_FOUND";
     public const string TenantSlugTaken = "TENANT_SLUG_TAKEN";
     public const string TenantAlreadySuspended = "TENANT_ALREADY_SUSPENDED";
-    public const string TenantAlreadyActive = "TENANT_ALREADY_ACTIVE";
- 
-    // SUBSCRIPTIONS
-    public const string SubscriptionNotFound = "SUBSCRIPTION_NOT_FOUND";
-    public const string SubscriptionExpired = "SUBSCRIPTION_EXPIRED";
- 
+
     // AUTH
     public const string UserNotAuthenticated = "USER_NOT_AUTHENTICATED";
     public const string InsufficientPermissions = "INSUFFICIENT_PERMISSIONS";
 }
 ```
- 
+
 ### 5.2 Command
- 
+
 ```csharp
-// Application/Commands/CreateTenant/CreateTenantCommand.cs
-namespace BoardManagement.Tenant.Application.Commands.CreateTenant;
- 
-public sealed record CreateTenantCommand(
-    string NameArabic,
-    string NameEnglish,
-    string Slug,
-    Guid OwnerUserId
-) : IRequest<TenantResult>;
+namespace E3A.Application.Tenants.CreateTenant;
+
+public sealed record CreateTenantCommand(string NameArabic, string NameEnglish, string Slug, Guid OwnerUserId) : IRequest<TenantResult>;
 ```
- 
+
 ### 5.3 Query
- 
+
 ```csharp
-// Application/Queries/GetTenants/GetTenantsQuery.cs
-namespace BoardManagement.Tenant.Application.Queries.GetTenants;
- 
-public sealed record GetTenantsQuery(
-    string? Search,
-    TenantStatus? Status,
-    int PageNumber = 1,
-    int PageSize = 20
-) : IRequest<PageData<TenantResult>>;
+namespace E3A.Application.Tenants.GetTenants;
+
+public sealed record GetTenantsQuery(string? Search, TenantStatus? Status, int PageNumber = 1, int PageSize = 20) : IRequest<PageData<TenantResult>>;
 ```
- 
+
 ### 5.4 Validator (separate file, same folder as command)
- 
+
 ```csharp
-// Application/Commands/CreateTenant/CreateTenantValidator.cs
-namespace BoardManagement.Tenant.Application.Commands.CreateTenant;
- 
+namespace E3A.Application.Tenants.CreateTenant;
+
 public sealed class CreateTenantValidator : AbstractValidator<CreateTenantCommand>
 {
     public CreateTenantValidator()
     {
-        RuleFor(x => x.NameArabic)
-            .ValidateRequired(ErrorCodes.TenantNameRequired)
-            .ValidateOnlyArabicText(ErrorCodes.TenantNameMustBeArabic)
-            .ValidateMaxLength(200, ErrorCodes.TenantNameTooLong);
- 
         RuleFor(x => x.NameEnglish)
             .ValidateRequired(ErrorCodes.TenantNameRequired)
-            .ValidateOnlyEnglishText(ErrorCodes.TenantNameMustBeEnglish)
             .ValidateMaxLength(200, ErrorCodes.TenantNameTooLong);
- 
+
         RuleFor(x => x.Slug)
             .ValidateRequired(ErrorCodes.TenantSlugRequired)
             .ValidateMaxLength(100, ErrorCodes.TenantSlugTooLong);
- 
+
         RuleFor(x => x.OwnerUserId).ValidateRequired(ErrorCodes.OwnerRequired);
     }
 }
 ```
- 
-**FluentValidationHelper extensions (from ArabDT.Extensions.Core)**
- 
+
+**Core.Validation extensions** — use over raw `.NotEmpty()` / `.Must()` wherever they fit:
+
 | Extension | Use Case |
 |-----------|----------|
 | `ValidateRequired(errorCode?)` | string?, Guid, int, IFormFile? |
-| `ValidateMaxLength(max, errorCode?)` | string |
-| `ValidateMinLength(min, errorCode?)` | string |
-| `ValidatePositive(errorCode?)` | numeric |
-| `ValidateGreaterThanZero(errorCode?)` | numeric |
-| `ValidateMax(max, errorCode?)` | numeric |
-| `ValidateMin(min, errorCode?)` | numeric |
-| `ValidateEmail(errorCode?)` | string |
-| `ValidateUrl(errorCode?)` | string |
-| `ValidateOnlyNumbers(errorCode?)` | string |
-| `ValidateOnlyEnglishText(errorCode?)` | string |
-| `ValidateOnlyArabicText(errorCode?)` | string |
-| `ValidateImageExtensions(errorCode?)` | IFormFile |
-| `ValidateMaxFileSize(bytes, errorCode?)` | IFormFile |
-| `ValidateDateRequired(errorCode?)` | DateOnly/DateTimeOffset |
-| `ValidateListContainOneItem(errorCode?)` | collection |
- 
-Use these over raw `.NotEmpty()` / `.Must()` wherever they fit.
- 
+| `ValidateMaxLength(max, errorCode?)` / `ValidateMinLength(min, errorCode?)` | string |
+| `ValidatePositive` / `ValidateGreaterThanZero` / `ValidateMax` / `ValidateMin` | numeric |
+| `ValidateEmail` / `ValidateUrl` / `ValidateOnlyNumbers` | string |
+| `ValidateOnlyEnglishText` / `ValidateOnlyArabicText` | string |
+| `ValidateImageExtensions` / `ValidateMaxFileSize` | IFormFile |
+| `ValidateDateRequired` | DateOnly/DateTimeOffset |
+| `ValidateListContainOneItem` | collection |
+
+(Verify exact names in `core-libraries/Core.Validation` before use — the vendored set is the truth.)
+
 ### 5.5 Command Handler
- 
+
 ```csharp
-// Application/Commands/CreateTenant/CreateTenantHandler.cs
-namespace BoardManagement.Tenant.Application.Commands.CreateTenant;
- 
-public sealed class CreateTenantHandler(
-    ITenantRepository tenantRepository,
-    ICurrentUserService currentUserService) : IRequestHandler<CreateTenantCommand, TenantResult>
+namespace E3A.Application.Tenants.CreateTenant;
+
+public sealed class CreateTenantHandler(ITenantRepository tenantRepository, ICurrentUserService currentUserService) : IRequestHandler<CreateTenantCommand, TenantResult>
 {
-    public async Task<TenantResult> Handle(CreateTenantCommand request, CancellationToken ct)
+    public async Task<TenantResult> Handle(CreateTenantCommand request, CancellationToken cancellationToken)
     {
-        var userId = currentUserService.UserId
-            ?? throw new UnauthorizedCoreException(ErrorCodes.UserNotAuthenticated);
- 
-        var slugTaken = await tenantRepository
-            .FirstOrDefaultAsync(x => x.Slug == request.Slug, ct)
-            .ConfigureAwait(false);
- 
+        if (currentUserService.UserId == null || currentUserService.UserId == default)
+        {
+            throw new UnauthorizedCoreException(ErrorCodes.UserNotAuthenticated);
+        }
+
+        var slugTaken = await tenantRepository.FirstOrDefaultAsync(x => x.Slug == request.Slug, cancellationToken).ConfigureAwait(false);
         if (slugTaken is not null)
+        {
             throw new ConflictCoreException(ErrorCodes.TenantSlugTaken);
- 
+        }
+
         var name = new LocalizedText(arabic: request.NameArabic, english: request.NameEnglish);
-        var tenant = Tenant.Create(name, request.Slug, request.OwnerUserId, userId.Value);
- 
-        await tenantRepository.AddAsync(tenant, ct).ConfigureAwait(false);
-        await tenantRepository.SaveChangesAsync(ct).ConfigureAwait(false);  // ← ALWAYS in handler
- 
+        var tenant = Tenant.Create(name, request.Slug, request.OwnerUserId, currentUserService.UserId.Value);
+
+        await tenantRepository.AddAsync(tenant, cancellationToken).ConfigureAwait(false);
+        await tenantRepository.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
         return TenantResultGenerator.Generate(tenant);
     }
 }
 ```
- 
+
 ### 5.6 Query Handler
- 
-```csharp
-// Application/Queries/GetTenants/GetTenantsHandler.cs
-namespace BoardManagement.Tenant.Application.Queries.GetTenants;
- 
-public sealed class GetTenantsHandler(
-    ITenantRepository tenantRepository,
-    ILocalizer localizer) : IRequestHandler<GetTenantsQuery, PageData<TenantResult>>
-{
-    public async Task<PageData<TenantResult>> Handle(GetTenantsQuery request, CancellationToken ct)
-    {
-        Expression<Func<Tenant, bool>>? filter = null;
-        if (request.Search is not null || request.Status.HasValue)
-        {
-            filter = x =>
-                (request.Search == null || x.Name.Arabic.Contains(request.Search) || x.Name.English.Contains(request.Search)) &&
-                (request.Status == null || x.Status == request.Status);
-        }
- 
-        Func<IQueryable<Tenant>, IOrderedQueryable<Tenant>> orderBy = localizer.IsCurrentLanguageArabic
-            ? q => q.OrderBy(x => x.Name.Arabic)
-            : q => q.OrderBy(x => x.Name.English);
- 
-        var page = await tenantRepository
-            .FindPaginatedAsync(request.PageNumber, request.PageSize, ct, filter, orderBy: orderBy)
-            .ConfigureAwait(false);
- 
-        return new PageData<TenantResult>(
-            page.Items.Select(TenantResultGenerator.Generate).ToList(),
-            page.PageNumber, page.PageSize, page.TotalItems);
-    }
-}
-```
- 
+
+List handlers return `List<TResult>` with `?? []` — never null. Use `FindPaginatedAsync`/`PageData<T>` only when the endpoint is genuinely paginated (admin grids); there is NO blanket PageData mandate. Language-aware ordering via `ILocalizer.IsCurrentLanguageArabic` when bilingual fields exist.
+
 Handler rules:
 - `sealed class`. No `try`/`catch`. Throw core exceptions directly.
 - `SaveChangesAsync` called **once in handler** after all mutations — never inside repo CRUD methods.
 - `.ConfigureAwait(false)` on every `await`.
-- `ICurrentUserService.UserId` null-checked with `UnauthorizedCoreException`.
-- `ILocalizer` injected when language-aware ordering or message resolution needed.
+- `ICurrentUserService.UserId` null-checked with `UnauthorizedCoreException` (guard current user FIRST).
+- Business rule checks live in the DOMAIN (entity methods throw); the handler orchestrates.
+- Never validate manually in handlers — the `Core.CQRS` `ValidationBehaviour` pipeline enforces validators → 422.
+- Auditing: business mutations opt in via `IAuditableCommand` (Core.Auditing) — pipeline-side; handlers are never modified for auditing.
+
 ### 5.7 Results
- 
+
 ```csharp
 // Client-facing — .Localized() on all LocalizedText fields
-public sealed record TenantResult(
-    Guid Id,
-    string Name,          // ← entity.Name.Localized()
-    string Slug,
-    string Status,
-    DateTimeOffset CreatedAt
-);
- 
+public sealed record TenantResult(Guid Id, string Name, string Slug, string Status, DateTimeOffset CreatedAt);
+
 // Admin-facing — both language values, no .Localized()
-public sealed record TenantAdminResult(
-    Guid Id,
-    LocalizedText Name,
-    string Slug,
-    string Status,
-    DateTimeOffset CreatedAt
-);
+public sealed record TenantAdminResult(Guid Id, string NameArabic, string NameEnglish, string Slug, string Status, DateTimeOffset CreatedAt);
 ```
- 
+
 ### 5.8 Result Generator (when mapping is non-trivial)
- 
+
 ```csharp
-// Application/Shared/Results/TenantResultGenerator.cs
-namespace BoardManagement.Tenant.Application.Shared.Results;
- 
+namespace E3A.Application.Tenants.Shared;
+
 public static class TenantResultGenerator
 {
     public static TenantResult Generate(Tenant tenant)
-        => new(tenant.Id, tenant.Name.Localized(), tenant.Slug,
-               tenant.Status.ToString(), tenant.CreationDate);
- 
-    public static TenantAdminResult GenerateAdmin(Tenant tenant)
-        => new(tenant.Id, tenant.Name.Arabic, tenant.Name.English,
-               tenant.Slug, tenant.Status.ToString(), tenant.CreationDate);
+    {
+        return new TenantResult(tenant.Id, tenant.Name.Localized(), tenant.Slug, tenant.Status.ToString(), tenant.CreationDate);
+    }
 }
 ```
- 
-### 5.9 Application Exceptions (from ArabDT.Extensions.Core) — reuse only
- 
-No `try`/`catch`. Throw directly. `ExceptionMiddleware` catches and formats.
- 
+
+### 5.9 Application Exceptions (from Core.Errors) — reuse only
+
+No `try`/`catch`. Throw directly. `CoreExceptionMiddleware` (Core.Exceptions) catches and formats.
+
 | Exception | HTTP | When |
 |-----------|------|------|
 | `UnauthorizedCoreException(code)` | 401 | no authenticated user |
@@ -610,293 +520,174 @@ No `try`/`catch`. Throw directly. `ExceptionMiddleware` catches and formats.
 | `InternalServerErrorCoreException(code)` | 500 | unexpected |
 | `BusinessRuleViolationException(code)` | — (domain only) | inside entity domain methods |
 | `InfrastructureCoreException(errorCode)` | 500, masked | infrastructure unhandled failures only |
- 
+
 NEVER create a new exception class for a status code already in this list.
- 
+
 With context dict:
 ```csharp
-throw new BadRequestCoreException(ErrorCodes.DownPaymentTooLow,
-    context: new Dictionary<string, object> { ["minimum"] = plan.MinimumDownPayment });
+throw new BadRequestCoreException(ErrorCodes.DownPaymentTooLow, context: new Dictionary<string, object> { ["minimum"] = plan.MinimumDownPayment });
 ```
- 
-### 5.10 IAppDbContext Interface
- 
-Application layer MUST depend on `IAppDbContext`, never on concrete `AppDbContext`.
- 
-```csharp
-// Application/Shared/Context/IAppDbContext.cs
-namespace BoardManagement.Application.Shared.Context;
- 
-public interface IAppDbContext
-{
-    DbSet<Tenant> Tenants { get; set; }
-    DbSet<TenantSubscription> TenantSubscriptions { get; set; }
-    DbSet<SubscriptionTier> SubscriptionTiers { get; set; }
-    Task<int> SaveChangesAsync(CancellationToken cancellationToken);
-}
-```
- 
+
+### 5.10 Context access
+
+Handlers depend on repositories (aggregate-folder interfaces), never on concrete `AppDbContext`. If a use case genuinely needs direct context access, introduce/extend an `IAppDbContext` abstraction in `Application/Shared/Context` — repository-first remains the default (mirrors the template).
+
 ### 5.11 DependencyInjection.cs (Application)
- 
+
 ```csharp
-namespace BoardManagement.Tenant.Application;
- 
+namespace E3A.Application;
+
 public static class DependencyInjection
 {
-    public static IServiceCollection AddTenantApplication(
-        this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly()));
+        services.AddMediatR(configuration => configuration.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly()));
         services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
         return services;
     }
 }
 ```
- 
+(Mirror the actual signature already in `E3A.Application/DependencyInjection.cs` — the repo is the truth.)
+
 ---
- 
+
 ## 6. Infrastructure Layer
- 
+
 ### 6.1 Repository Implementation
- 
+
 ```csharp
+namespace E3A.Infrastructure.Tenants;
+
 // Simple — generic base covers everything
-namespace BoardManagement.Tenant.Infrastructure.Repositories;
- 
-public class TenantRepository(AppDbContext context)
-    : Repository<Tenant>(context), ITenantRepository { }
- 
+public class TenantRepository(AppDbContext context) : Repository<Tenant>(context), ITenantRepository { }
+
 // With custom queries
-public class TenantSubscriptionRepository(AppDbContext context)
-    : Repository<TenantSubscription>(context), ITenantSubscriptionRepository
+public class TenantSubscriptionRepository(AppDbContext context) : Repository<TenantSubscription>(context), ITenantSubscriptionRepository
 {
-    public async Task<List<TenantSubscription>> GetExpiredAsync(CancellationToken ct)
-        => await FindAsync(
-            x => x.ExpiresAt < DateTimeOffset.UtcNow && x.Status == SubscriptionStatus.Active,
-            ct, asNoTracking: true)
-            .ConfigureAwait(false);
- 
-    public async Task<TenantSubscription?> GetActiveByTenantAsync(Guid tenantId, CancellationToken ct)
-        => await FirstOrDefaultAsync(
-            x => x.TenantId == tenantId && x.Status == SubscriptionStatus.Active, ct)
-            .ConfigureAwait(false);
+    public async Task<List<TenantSubscription>> GetExpiredAsync(CancellationToken cancellationToken)
+    {
+        return await FindAsync(x => x.ExpiresAt < DateTimeOffset.UtcNow && x.Status == SubscriptionStatus.Active, cancellationToken, asNoTracking: true).ConfigureAwait(false);
+    }
 }
 ```
- 
-`Repository<T>` base provides: `GetByIdAsync`, `GetAllAsync`, `FindPaginatedAsync`, `FindAsync`,
-`FirstOrDefaultAsync`, `CountAsync`, `AddAsync`, `AddRangeAsync`, `Update`, `UpdateRange`,
-`Delete`, `DeleteRange`, `SaveChangesAsync`, `_dbSet`, `_context`.
- 
+
+`Repository<T>` (Core.EntityFrameworkCore) base provides all 13 `IRepository<T>` members plus `_dbSet`, `_context`.
+
 **`AddAsync`/`Update`/`Delete` do NOT call `SaveChangesAsync`. Call it once in the handler.**
- 
+
 ### 6.2 AppDbContext — Single Shared Context
- 
-ONE `AppDbContext` for ALL modules. Per-module DbContext subclasses are PROHIBITED.
- 
+
+ONE `AppDbContext` for the whole solution. Per-area DbContext subclasses are PROHIBITED. Actual signature (mirror it):
+
 ```csharp
-// Infrastructure/Data/Context/AppDbContext.cs
-namespace BoardManagement.Infrastructure.Data.Context;
- 
-public class AppDbContext(
-    DbContextOptions<AppDbContext> options,
-    IMediator? mediator = null,
-    ICurrentUserService? currentUserService = null)
-    : IdentityDbContext<User, IdentityRole<Guid>, Guid>(options), IAppDbContext
+namespace E3A.Infrastructure.Data.Context;
+
+public class AppDbContext(DbContextOptions options, IMediator mediator) : CoreDbContext<User, Role, Guid>(options, mediator)
 {
-    // ✅ Always { get; set; } — expression-bodied => Set<T>() is PROHIBITED
     public DbSet<Tenant> Tenants { get; set; }
     public DbSet<TenantSubscription> TenantSubscriptions { get; set; }
-    public DbSet<SubscriptionTier> SubscriptionTiers { get; set; }
-    public DbSet<FeatureEntitlement> FeatureEntitlements { get; set; }
- 
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
         ConfigureTenants(modelBuilder);
-        ConfigureSubscriptions(modelBuilder);
-        ApplyGlobalSoftDeleteFilters(modelBuilder);
-    }
- 
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-    {
-        if (mediator is not null)
-            await DispatchDomainEventsAsync(cancellationToken).ConfigureAwait(false);
- 
-        SetAuditFields();
-        return await base.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-    }
- 
-    private void SetAuditFields()
-    {
-        var userId = currentUserService?.UserId;
-        var now = DateTimeOffset.UtcNow;
-        foreach (var entry in ChangeTracker.Entries<AuditEntity>())
-        {
-            if (entry.State == EntityState.Added)
-            {
-                entry.Entity.CreationDate = now;
-                entry.Entity.CreatedBy = userId;
-            }
-            if (entry.State is EntityState.Added or EntityState.Modified)
-            {
-                entry.Entity.UpdationDate = now;
-                entry.Entity.UpdatedBy = userId;
-            }
-        }
-    }
- 
-    private async Task DispatchDomainEventsAsync(CancellationToken ct)
-    {
-        var entities = ChangeTracker.Entries<Entity>()
-            .Where(e => e.Entity.DomainEvents.Count != 0)
-            .Select(e => e.Entity)
-            .ToList();
- 
-        var events = entities.SelectMany(e => e.DomainEvents).ToList();
-        entities.ForEach(e => e.ClearDomainEvents());
- 
-        foreach (var domainEvent in events)
-            await mediator!.Publish(domainEvent, ct).ConfigureAwait(false);
+        ApplyGlobalFilterToIgnoreSoftDeletionInAllQueries(modelBuilder);
     }
 }
 ```
- 
+
+- ✅ Always `DbSet<T> Xxx { get; set; }` — expression-bodied `=> Set<T>()` is PROHIBITED.
+- `CoreDbContext` (Core.EntityFrameworkCore) handles audit-field stamping and domain-event dispatch on `SaveChangesAsync` — never dispatch events or stamp audit fields manually.
+
 ### 6.3 Entity Configuration
- 
+
 `ApplyConfigurationsFromAssembly` is PROHIBITED. Apply configs explicitly in named private methods.
- 
+
 ```csharp
 private static void ConfigureTenants(ModelBuilder modelBuilder)
 {
     modelBuilder.Entity<Tenant>(builder =>
     {
-        // LocalizedText — ALWAYS ConfigureLocalized, never inline OwnsOne
         builder.ConfigureLocalized(x => x.Name);
-        builder.ConfigureLocalized(x => x.Description);
- 
         builder.Property(x => x.Slug).IsRequired().HasMaxLength(100);
         builder.HasIndex(x => x.Slug).IsUnique();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(50);
- 
+
         builder.HasMany(x => x.Subscriptions)
-            .WithOne(x => x.Tenant)
+            .WithOne()
             .HasForeignKey(x => x.TenantId)
             .OnDelete(DeleteBehavior.Restrict);
     });
 }
 ```
- 
+
 **EF Core Mapping Rules**
- 
+
 | Rule | When |
 |------|------|
 | `builder.ConfigureLocalized(x => x.Prop)` | ALL `LocalizedText` properties — no exceptions |
 | `OwnsOne(x => x.ValueObject)` | simple value objects with no separate table |
 | `HasConversion<string>().HasMaxLength(50–100)` | all enums |
 | `OnDelete(DeleteBehavior.Restrict)` | default for all FKs |
-| `HasQueryFilter(e => !e.IsDeleted)` | every ISoftDeletable entity — in ApplyGlobalSoftDeleteFilters only |
+| `HasQueryFilter(e => !e.IsDeleted)` | every ISoftDeletable entity — in `ApplyGlobalFilterToIgnoreSoftDeletionInAllQueries` only |
 | `HasIndex(...).IsUnique()` | unique business keys |
 | `ValueGeneratedNever()` | child entities with manually assigned IDs |
- 
+
 ### 6.4 Soft-Delete Global Filters — MANDATORY for every entity
- 
-Never append `.Where(!IsDeleted)` in queries. Global filter is the single enforcement point.
- 
-```csharp
-private static void ApplyGlobalSoftDeleteFilters(ModelBuilder modelBuilder)
-{
-    modelBuilder.Entity<Tenant>().HasQueryFilter(e => !e.IsDeleted);
-    modelBuilder.Entity<TenantSubscription>().HasQueryFilter(e => !e.IsDeleted);
-    modelBuilder.Entity<SubscriptionTier>().HasQueryFilter(e => !e.IsDeleted);
-    // add each new entity here
-}
-```
- 
-Use `IgnoreQueryFilters()` only in explicit admin/audit queries with documented reason.
- 
+
+Never append `.Where(!IsDeleted)` in queries. The global filter method is the single enforcement point — add each new entity there. Use `IgnoreQueryFilters()` only in explicit admin/audit queries with documented reason.
+
 ### 6.5 DependencyInjection.cs (Infrastructure)
- 
+
 ```csharp
-namespace BoardManagement.Tenant.Infrastructure;
- 
+namespace E3A.Infrastructure;
+
 public static class DependencyInjection
 {
-    public static IServiceCollection AddTenantInfrastructure(
-        this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services)
     {
-        services.AddDbContext<AppDbContext>(opts =>
-            opts.UseNpgsql(configuration.GetConnectionString("DefaultConnection")));
- 
-        // App layer depends on interface, not concrete
-        services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
- 
-        // Open-generic: covers any IRepository<T> not explicitly registered
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
- 
-        // Named repos — only custom-query repositories need explicit registration
         services.AddScoped<ITenantRepository, TenantRepository>();
-        services.AddScoped<ITenantSubscriptionRepository, TenantSubscriptionRepository>();
- 
-        services.AddScoped<ICurrentUserService, CurrentUserService>();
- 
         return services;
     }
 }
 ```
- 
+(No configuration parameter — mirror the actual signature. DbContext/Identity wiring lives in `Program.cs` via the `Core.*` composition already there.)
+
 ---
- 
+
 ## 7. API Layer
- 
-All controllers live in `BoardManagement.API` ONLY. Module projects have NO controllers.
- 
+
+All controllers live in `E3A.Api` ONLY. Module/layer projects have NO controllers.
+
 ### 7.1 DefaultCodes — Policy Names
- 
+
 ```csharp
-// Domain/SharedKernel/DefaultCodes.cs
-namespace BoardManagement.Domain.SharedKernel;
- 
+namespace E3A.Domain.SharedKernel;
+
 public static class DefaultCodes
 {
     // TENANTS
     public const string AdminTenantsRead = "Admin.Tenants.Read";
     public const string AdminTenantsCreate = "Admin.Tenants.Create";
-    public const string AdminTenantsUpdate = "Admin.Tenants.Update";
-    public const string AdminTenantsDelete = "Admin.Tenants.Delete";
- 
-    // SUBSCRIPTIONS
-    public const string AdminSubscriptionsRead = "Admin.Subscriptions.Read";
-    public const string AdminSubscriptionsManage = "Admin.Subscriptions.Manage";
 }
 ```
- 
-NEVER use `[Authorize(Roles = "...")]` or raw string literals. Always `[Authorize(Policy = DefaultCodes.Xxx)]`.
- 
+
+NEVER use `[Authorize(Roles = "...")]` or raw string literals. Always `[Authorize(Policy = DefaultCodes.Xxx)]` — following whatever policy wiring `Program.cs` (Core.Identity) already establishes; mirror the neighboring controller.
+
 ### 7.2 Request Records (API inputs)
- 
-API inputs use `Request` suffix. They are separate from MediatR commands.
- 
+
+API inputs use `Request` suffix, in a `Requests.cs` inside the controller's folder — only when the HTTP shape differs from the command; otherwise bind the command directly with `[FromBody]`.
+
 ```csharp
-public sealed record CreateTenantRequest(
-    string NameArabic,
-    string NameEnglish,
-    string Slug,
-    Guid OwnerUserId
-);
- 
-public sealed record UpdateTenantRequest(
-    string NameArabic,
-    string NameEnglish,
-    string Slug
-);
+public sealed record CreateTenantRequest(string NameArabic, string NameEnglish, string Slug, Guid OwnerUserId);
 ```
- 
+
 ### 7.3 Controller
- 
+
 ```csharp
-// API/Controllers/TenantsController.cs
-namespace BoardManagement.API.Controllers;
- 
+namespace E3A.Api.Controllers.Tenants;
+
 [ApiController]
 [Route("api/tenants")]
 [Authorize]
@@ -904,70 +695,39 @@ public class TenantsController(IMediator mediator) : ControllerBase
 {
     [HttpGet]
     [Authorize(Policy = DefaultCodes.AdminTenantsRead)]
-    public async Task<ActionResult> GetAll(
-        [FromQuery] string? search,
-        [FromQuery] TenantStatus? status,
-        [FromQuery] int pageNumber = 1,
-        [FromQuery] int pageSize = 20,
-        CancellationToken cancellationToken = default)
+    public async Task<ActionResult> GetAll([FromQuery] string? search, [FromQuery] TenantStatus? status, [FromQuery] int pageNumber = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
     {
-        var result = await mediator.Send(
-            new GetTenantsQuery(search, status, pageNumber, pageSize), cancellationToken);
+        var result = await mediator.Send(new GetTenantsQuery(search, status, pageNumber, pageSize), cancellationToken);
         return Ok(result);
     }
- 
-    [HttpGet("{tenantId:guid}")]
-    [Authorize(Policy = DefaultCodes.AdminTenantsRead)]
-    public async Task<ActionResult> GetById(
-        [FromRoute] Guid tenantId, CancellationToken cancellationToken)
-    {
-        var result = await mediator.Send(new GetTenantByIdQuery(tenantId), cancellationToken);
-        return Ok(result);
-    }
- 
+
     [HttpPost]
     [Authorize(Policy = DefaultCodes.AdminTenantsCreate)]
-    public async Task<ActionResult> Create(
-        [FromBody] CreateTenantRequest request, CancellationToken cancellationToken)
+    public async Task<ActionResult> Create([FromBody] CreateTenantRequest request, CancellationToken cancellationToken)
     {
-        var result = await mediator.Send(
-            new CreateTenantCommand(request.NameArabic, request.NameEnglish, request.Slug, request.OwnerUserId),
-            cancellationToken);
+        var result = await mediator.Send(new CreateTenantCommand(request.NameArabic, request.NameEnglish, request.Slug, request.OwnerUserId), cancellationToken);
         return Ok(result);
     }
- 
-    [HttpPut("{tenantId:guid}")]
-    [Authorize(Policy = DefaultCodes.AdminTenantsUpdate)]
-    public async Task<ActionResult> Update(
-        [FromRoute] Guid tenantId,
-        [FromBody] UpdateTenantRequest request,
-        CancellationToken cancellationToken)
-    {
-        var result = await mediator.Send(
-            new UpdateTenantCommand(tenantId, request.NameArabic, request.NameEnglish, request.Slug),
-            cancellationToken);
-        return Ok(result);
-    }
- 
+
     [HttpDelete("{tenantId:guid}")]
     [Authorize(Policy = DefaultCodes.AdminTenantsDelete)]
-    public async Task<ActionResult> Delete(
-        [FromRoute] Guid tenantId, CancellationToken cancellationToken)
+    public async Task<ActionResult> Delete([FromRoute] Guid tenantId, CancellationToken cancellationToken)
     {
         await mediator.Send(new DeleteTenantCommand(tenantId), cancellationToken);
         return Ok();
     }
 }
 ```
- 
+
 Controller rules:
-- Route: lowercase kebab-case plural nouns (`api/tenants`, `api/subscription-tiers`).
-- Nested: `api/tenants/{tenantId}/subscriptions`.
-- `[Authorize(Policy = DefaultCodes.Xxx)]` on every action.
-- Thin: map Request → Command/Query → send → `Ok(result)`. No business logic.
+- Route: lowercase kebab-case plural nouns (`api/tenants`, `api/subscription-tiers`). Nested: `api/tenants/{tenantId}/subscriptions`.
+- `[Authorize(Policy = DefaultCodes.Xxx)]` on every action; `[AllowAnonymous]` for public catalog reads.
+- Thin: map Request → Command/Query → send → `Ok(result)` (bare `Ok()` when the command returns nothing). No business logic.
 - `[FromBody]` for POST/PUT/PATCH · `[FromRoute]` for path params · `[FromQuery]` for filters.
+- `CancellationToken cancellationToken` on every action, passed to `Send`.
+
 **REST Method Map**
- 
+
 | HTTP | Route | Operation |
 |------|-------|-----------|
 | GET | `/resources` | list / paginated search |
@@ -976,90 +736,68 @@ Controller rules:
 | PUT | `/resources/{id}` | full replace |
 | PATCH | `/resources/{id}` | partial update |
 | DELETE | `/resources/{id}` | delete |
- 
+
 ### 7.4 Program.cs
- 
-```csharp
-var builder = WebApplication.CreateBuilder(args);
- 
-builder.Services.AddExtensionsCore();
-builder.Services.AddExtensionsCoreMediatR();
-builder.Services.AddTenantApplication(builder.Configuration);
-builder.Services.AddTenantInfrastructure(builder.Configuration);
-builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-builder.Services.AddAuthentication(...);
-builder.Services.AddAuthorization(opts =>
-{
-    opts.AddPolicy(DefaultCodes.AdminTenantsRead, p => p.RequireClaim(...));
-});
- 
-var app = builder.Build();
- 
-// Middleware order — do not change
-app.UseMiddleware<ExceptionMiddleware>();
-app.UseMiddleware<AcceptLanguageMiddleware>();
-app.UseMiddleware<TraceIdMiddleware>();
-app.UseMiddleware<TransactionIdMiddleware>();
-app.UseHttpsRedirection();
-app.UseAuthentication();
-app.UseAuthorization();
-app.MapControllers();
-app.Run();
-```
- 
+
+`E3A.Api/Program.cs` already composes the full `Core.*` pipeline (Azure App Configuration + Managed Identity in production, Core.Identity, Core.CQRS, Core.Exceptions middleware, Core.Localization, Core.Logging, Scalar OpenAPI). Mirror the existing composition when adding registrations — **middleware order is fixed; do not change it**. New policies go into the existing `AddAuthorization` block.
+
 ### 7.5 Localization Resources
- 
+
 ```
-BoardManagement.API/Resources/
+E3A.Api/Resources/
 ├── Messages.ar.resx    ← Arabic strings; key = ErrorCode constant value
 └── Messages.en.resx    ← English strings; key = ErrorCode constant value
 ```
- 
-Every `ErrorCodes` constant MUST have a matching key in both files.
-Messages never hardcoded in C# — resolved via `ILocalizer.GetMessage(code)`.
- 
+
+Every `ErrorCodes` constant MUST have a matching key in both files. Messages never hardcoded in C# — resolved via `ILocalizer.GetMessage(code)`. Keep runtime placeholders (`{minimum}`, `{days}`) intact in BOTH languages; Arabic without tashkeel.
+
 ---
- 
+
 ## 8. Checklist — Adding a New Feature
- 
+
 **Domain**
 - [ ] Entity extends `AggregateRoot` / `AuditEntity` / `Entity`; private ctor; `static Create(...)`
 - [ ] All state changes via named domain methods; methods set `UpdationDate = DateTimeOffset.UtcNow`
-- [ ] `LocalizedText` for every bilingual field — no plain `string`
+- [ ] `LocalizedText` for every genuinely bilingual field — no plain `string` for bilingual data
 - [ ] Value objects as `sealed record`
-- [ ] Enums in `[Entity]Enums.cs`; extensions in same file
+- [ ] Enums + extensions in same file inside the aggregate folder
 - [ ] Complex domain calc in `[Entity]Extensions.cs`
 - [ ] Repo interface extends `IRepository<T>`; custom methods only when base is insufficient
 - [ ] All date/time: `DateTimeOffset` — no `DateTime`
+
 **Application**
 - [ ] `ErrorCodes.cs` — add constants (flat class, SCREAMING_SNAKE_CASE, comment-grouped)
 - [ ] Command/Query: `sealed record : IRequest<T>`
-- [ ] Validator: separate file, `sealed class : AbstractValidator<T>`, ArabDT validation extensions
+- [ ] Validator: separate file, `sealed class : AbstractValidator<T>`, Core.Validation extensions
 - [ ] Handler: `sealed class`, no `try`/`catch`, throws `*CoreException` directly
 - [ ] `SaveChangesAsync` called once in handler — never inside repo CRUD methods
 - [ ] `ICurrentUserService.UserId` null-checked with `UnauthorizedCoreException`
-- [ ] Client-facing results: `.Localized()` on `LocalizedText` fields
-- [ ] Admin-facing results: `.Arabic`/`.English` separately; no `.Localized()`
+- [ ] Client-facing results `.Localized()`; admin-facing `.Arabic`/`.English` separately
 - [ ] `Result` suffix on all CQRS outputs — never `DTO`, `Response`, `Model`
+- [ ] Business mutations opt into auditing via `IAuditableCommand`
+
 **Infrastructure**
 - [ ] Repo: extends `Repository<T>`, implements interface; no `SaveChangesAsync` in CRUD
 - [ ] `AppDbContext`: `DbSet<T> Prop { get; set; }` — no `=> Set<T>()`
 - [ ] `ConfigureLocalized(x => x.Prop)` for every `LocalizedText` — no inline `OwnsOne`
 - [ ] Entity config in named private method — no `ApplyConfigurationsFromAssembly`
-- [ ] New entity added to `ApplyGlobalSoftDeleteFilters`
-- [ ] `IAppDbContext` registered: `AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>())`
-- [ ] Open-generic repo: `AddScoped(typeof(IRepository<>), typeof(Repository<>))`
+- [ ] New entity added to `ApplyGlobalFilterToIgnoreSoftDeletionInAllQueries`
+- [ ] Repos registered in `AddInfrastructure`; open-generic `IRepository<>` registration present
+
 **API**
-- [ ] Controller in `BoardManagement.API` only — no controllers in module project
-- [ ] Route: lowercase kebab-case plural noun
-- [ ] `[Authorize(Policy = DefaultCodes.Xxx)]` on every action — never role strings
+- [ ] Controller in `E3A.Api` only — kebab-case plural route
+- [ ] `[Authorize(Policy = DefaultCodes.Xxx)]` on every action — never role strings; `[AllowAnonymous]` only for public reads
 - [ ] Policy constant added to `DefaultCodes`
-- [ ] API input: `Request` suffix record; mapped to command/query in controller body
-- [ ] Controller thin: map → send → `Ok(result)` only
+- [ ] API input: `Request` suffix record when HTTP shape differs; controller thin: map → send → `Ok(result)`
 - [ ] New error codes added to both `Messages.ar.resx` and `Messages.en.resx`
-- [ ] Ensure existing unit tests are added, updated, or removed as needed to keep the test suite up to date.
+
+**Tests (per conventions/dotnet-testing.md)**
+- [ ] Entity: factory + every domain-method branch
+- [ ] Every handler branch; every validator rule
+- [ ] Repositories and controllers NOT tested (out of scope by convention)
+- [ ] Existing tests added/updated/removed as needed to keep the suite true
+
 **Cross-cutting**
-- [ ] File-scoped namespaces (`namespace X.Y.Z;`) everywhere
-- [ ] No file exceeds ~100 lines — extract if needed
+- [ ] File-scoped namespaces everywhere; no file exceeds ~100 lines
+- [ ] `dotnet build` zero new warnings · `dotnet test` green
+- [ ] `/docs` updated when behavior/scope changed (`.claude/rules/docs-sync.md`)
